@@ -28,8 +28,8 @@ async function getTournamentCutoff(tid) {
     });
 }
 
-// Un torneo eliminatorio (los cruces se definen ronda a ronda) cierra cada partido
-// por separado en su propio horario; uno de grupos cierra todo antes del primer partido.
+// Un torneo eliminatorio (los cruces se definen ronda a ronda) cierra toda la ronda
+// cuando arranca su primer partido; uno de grupos cierra todo antes del primer partido.
 async function isKnockoutTournament(tid) {
     return cache.getOrFetch(`tournament_knockout:${tid}`, async () => {
         const r = await connection_1.db.query('SELECT fase FROM tournaments WHERE id = $1', [tid]);
@@ -38,11 +38,27 @@ async function isKnockoutTournament(tid) {
     });
 }
 
+// Cierre de la ronda (jornada) de un torneo eliminatorio: el horario del primer
+// partido de esa ronda. Toda la ronda se cierra junta cuando ese partido arranca.
+async function getRoundCutoff(tid, jornada) {
+    const key = `round_cutoff:${tid}:${jornada == null ? 'null' : jornada}`;
+    return cache.getOrFetch(key, async () => {
+        const r = await connection_1.db.query(
+            'SELECT MIN(start_time) as t FROM matches WHERE tournament_id = $1 AND jornada IS NOT DISTINCT FROM $2',
+            [tid, jornada]
+        );
+        const t = r.rows[0] && r.rows[0].t;
+        return t ? new Date(t) : null;
+    });
+}
+
 async function checkBetAllowed(match) {
     if (match.tournament_id) {
-        // Eliminatoria: cada partido cierra en su propio horario (cutoff por partido).
+        // Eliminatoria: la ronda entera cierra cuando arranca su primer partido.
         if (await isKnockoutTournament(match.tournament_id)) {
-            if (new Date() > new Date(match.time_cutoff)) return {allowed:false,error:'Este partido ya cerro'};
+            const cutoff = await getRoundCutoff(match.tournament_id, match.jornada);
+            if (!cutoff) return {allowed:false,error:'No se pudo determinar el cierre de la ronda'};
+            if (new Date() > cutoff) return {allowed:false,error:'La ronda ya cerro'};
             return {allowed:true,error:null};
         }
         // Grupos: el torneo entero cierra antes del primer partido.
@@ -327,7 +343,7 @@ router.put('/:id', auth_1.authMiddleware, validation_1.uuidParam, async (req, re
         await ensureLockedColumn();
         const { id } = req.params;
         const { goles_local, goles_visitante } = req.body;
-        const betResult = await connection_1.db.query(`SELECT b.*, p.user_id, p.locked, m.time_cutoff, m.tournament_id
+        const betResult = await connection_1.db.query(`SELECT b.*, p.user_id, p.locked, m.time_cutoff, m.tournament_id, m.jornada
        FROM bets b
        JOIN planillas p ON b.planilla_id = p.id
        JOIN matches m ON b.match_id = m.id
@@ -362,7 +378,7 @@ router.delete('/:id', auth_1.authMiddleware, validation_1.uuidParam, async (req,
     try {
         await ensureLockedColumn();
         const { id } = req.params;
-        const betResult = await connection_1.db.query(`SELECT b.*, p.user_id, p.locked, m.time_cutoff, m.tournament_id
+        const betResult = await connection_1.db.query(`SELECT b.*, p.user_id, p.locked, m.time_cutoff, m.tournament_id, m.jornada
        FROM bets b
        JOIN planillas p ON b.planilla_id = p.id
        JOIN matches m ON b.match_id = m.id
@@ -447,7 +463,7 @@ router.delete('/planillas/:planillaId/matches/:matchId', auth_1.authMiddleware, 
             return res.status(400).json({ success: false, error: 'La planilla ya fue cerrada y no se puede modificar' });
         }
         // Verificar que el cierre del torneo (5min antes del primer partido) no haya pasado
-        const matchResult = await connection_1.db.query('SELECT time_cutoff, tournament_id FROM matches WHERE id = $1', [matchId]);
+        const matchResult = await connection_1.db.query('SELECT time_cutoff, tournament_id, jornada FROM matches WHERE id = $1', [matchId]);
         if (matchResult.rows.length === 0) {
             return res.status(404).json({ success: false, error: 'Partido no encontrado' });
         }
