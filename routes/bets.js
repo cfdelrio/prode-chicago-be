@@ -27,8 +27,25 @@ async function getTournamentCutoff(tid) {
         return new Date(new Date(t).getTime() - m * 60 * 1000);
     });
 }
+
+// Un torneo eliminatorio (los cruces se definen ronda a ronda) cierra cada partido
+// por separado en su propio horario; uno de grupos cierra todo antes del primer partido.
+async function isKnockoutTournament(tid) {
+    return cache.getOrFetch(`tournament_knockout:${tid}`, async () => {
+        const r = await connection_1.db.query('SELECT fase FROM tournaments WHERE id = $1', [tid]);
+        const fase = r.rows[0] && r.rows[0].fase;
+        return !!fase && !/grupo/i.test(fase);
+    });
+}
+
 async function checkBetAllowed(match) {
     if (match.tournament_id) {
+        // Eliminatoria: cada partido cierra en su propio horario (cutoff por partido).
+        if (await isKnockoutTournament(match.tournament_id)) {
+            if (new Date() > new Date(match.time_cutoff)) return {allowed:false,error:'Este partido ya cerro'};
+            return {allowed:true,error:null};
+        }
+        // Grupos: el torneo entero cierra antes del primer partido.
         const cutoff = await getTournamentCutoff(match.tournament_id);
         if (!cutoff) return {allowed:false,error:'No se pudo determinar el cierre del torneo'};
         if (new Date()>cutoff) return {allowed:false,error:'El tiempo para editar pronosticos del torneo ha finalizado'};
