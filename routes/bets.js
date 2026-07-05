@@ -28,8 +28,10 @@ async function getTournamentCutoff(tid) {
     });
 }
 
-// Un torneo eliminatorio (los cruces se definen ronda a ronda) cierra toda la ronda
-// cuando arranca su primer partido; uno de grupos cierra todo antes del primer partido.
+// Un torneo eliminatorio (los cruces se definen ronda a ronda) cierra cada partido
+// en su propio horario: los cruces de una ronda se juegan a lo largo de varios días,
+// así que no se cierra toda la ronda al primer partido. Grupos cierra todo antes del
+// primer partido del torneo.
 async function isKnockoutTournament(tid) {
     return cache.getOrFetch(`tournament_knockout:${tid}`, async () => {
         const r = await connection_1.db.query('SELECT fase FROM tournaments WHERE id = $1', [tid]);
@@ -38,27 +40,11 @@ async function isKnockoutTournament(tid) {
     });
 }
 
-// Cierre de la ronda (jornada) de un torneo eliminatorio: el horario del primer
-// partido de esa ronda. Toda la ronda se cierra junta cuando ese partido arranca.
-async function getRoundCutoff(tid, jornada) {
-    const key = `round_cutoff:${tid}:${jornada == null ? 'null' : jornada}`;
-    return cache.getOrFetch(key, async () => {
-        const r = await connection_1.db.query(
-            'SELECT MIN(start_time) as t FROM matches WHERE tournament_id = $1 AND jornada IS NOT DISTINCT FROM $2',
-            [tid, jornada]
-        );
-        const t = r.rows[0] && r.rows[0].t;
-        return t ? new Date(t) : null;
-    });
-}
-
 async function checkBetAllowed(match) {
     if (match.tournament_id) {
-        // Eliminatoria: la ronda entera cierra cuando arranca su primer partido.
+        // Eliminatoria: cada partido cierra en su propio horario (cutoff por partido).
         if (await isKnockoutTournament(match.tournament_id)) {
-            const cutoff = await getRoundCutoff(match.tournament_id, match.jornada);
-            if (!cutoff) return {allowed:false,error:'No se pudo determinar el cierre de la ronda'};
-            if (new Date() > cutoff) return {allowed:false,error:'La ronda ya cerro'};
+            if (new Date() > new Date(match.time_cutoff)) return {allowed:false,error:'Este partido ya cerro'};
             return {allowed:true,error:null};
         }
         // Grupos: el torneo entero cierra antes del primer partido.
