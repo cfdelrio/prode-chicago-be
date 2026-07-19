@@ -71,12 +71,36 @@ router.get('/', async (req, res) => {
         const offset = (page - 1) * limit;
         const paidOnly = req.query.paid_only === 'true';
         const paidClause = paidOnly ? ' AND p.precio_pagado = true' : '';
+        // Filtro por torneo: tournament_id (solo ese torneo) o not_tournament_id (todos menos ese).
+        // Sin filtro se usa la tabla precalculada `ranking` (total global, comportamiento original);
+        // con filtro se agrega desde `scores` los partidos del torneo pedido.
+        const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const tournamentId = UUID_RE.test(req.query.tournament_id || '') ? req.query.tournament_id : null;
+        const notTournamentId = UUID_RE.test(req.query.not_tournament_id || '') ? req.query.not_tournament_id : null;
+        const tourFilterId = tournamentId || notTournamentId;
 
         // Cache the shared ranking list — user-specific position added below
-        const cacheKey = `ranking:${page}:${limit}:${paidOnly}`;
+        const cacheKey = `ranking:${page}:${limit}:${paidOnly}:${tournamentId || ''}:${notTournamentId || ''}`;
         let rankingData = cache.get(cacheKey);
 
         if (!rankingData) {
+            const rankingSource = tourFilterId
+                ? `(
+            SELECT s.planilla_id,
+                   SUM(s.puntos_obtenidos)::int AS puntos_totales,
+                   COUNT(*) FILTER (WHERE s.puntos_obtenidos IN (3, 4))::int AS exactos_count,
+                   COUNT(*) FILTER (WHERE s.puntos_obtenidos = 4)::int AS aciertos_celeste,
+                   COUNT(*) FILTER (WHERE s.puntos_obtenidos = 3)::int AS aciertos_rojo,
+                   COUNT(*) FILTER (WHERE s.puntos_obtenidos = 2)::int AS aciertos_verde,
+                   COUNT(*) FILTER (WHERE s.puntos_obtenidos = 1)::int AS aciertos_amarillo,
+                   NULL::int AS position
+            FROM scores s
+            JOIN matches m ON m.id = s.match_id
+            WHERE ${tournamentId ? 'm.tournament_id = $3' : 'm.tournament_id IS DISTINCT FROM $3'}
+            GROUP BY s.planilla_id
+          )`
+                : 'ranking';
+            const queryParams = tourFilterId ? [limit, offset, tourFilterId] : [limit, offset];
             const result = await connection_1.db.query(`
           SELECT
             COALESCE(r.puntos_totales, 0) as puntos_totales,
@@ -102,7 +126,7 @@ router.get('/', async (req, res) => {
                 COALESCE(r.aciertos_amarillo, 0) DESC
             ) as virtual_position
           FROM planillas p
-          LEFT JOIN ranking r ON r.planilla_id = p.id
+          LEFT JOIN ${rankingSource} r ON r.planilla_id = p.id
           JOIN users u ON p.user_id = u.id
           WHERE 1=1 ${paidClause}
           ORDER BY
@@ -112,7 +136,7 @@ router.get('/', async (req, res) => {
             COALESCE(r.aciertos_verde, 0) DESC,
             COALESCE(r.aciertos_amarillo, 0) DESC
           LIMIT $1 OFFSET $2
-        `, [limit, offset]);
+        `, queryParams);
             const countResult = await connection_1.db.query(`
           SELECT COUNT(*) FROM planillas p
           LEFT JOIN ranking r ON r.planilla_id = p.id
