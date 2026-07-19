@@ -777,5 +777,31 @@ router.post('/jobs/reset-game', authMiddleware, requireAdmin, async (req, res) =
     }
 });
 
+// GET /admin/audit/:entityId — historial de auditoría de una entidad (bet, match, etc.)
+// Permite responder "¿qué valor tenía antes de la edición?" sin acceso directo a la DB.
+router.get('/audit/:entityId', authMiddleware, requireAdmin, async (req, res) => {
+    try {
+        const { entityId } = req.params;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entityId)) {
+            return res.status(400).json({ success: false, error: 'entityId debe ser UUID' });
+        }
+        const result = await db.query(
+            `SELECT a.action, a.entity_type, a.old_value, a.new_value, a.created_at,
+                    u.nombre AS user_name
+             FROM audit_log a
+             LEFT JOIN users u ON u.id = a.user_id
+             WHERE a.entity_id = $1
+             ORDER BY a.created_at ASC
+             LIMIT 200`,
+            [entityId]
+        );
+        res.json({ success: true, data: result.rows });
+    }
+    catch (error) {
+        console.error('Get audit error:', error);
+        res.status(500).json({ success: false, error: 'Error interno del servidor' });
+    }
+});
+
 module.exports = router;
 module.exports.sendWeeklyEmailBatch = sendWeeklyEmailBatch;
