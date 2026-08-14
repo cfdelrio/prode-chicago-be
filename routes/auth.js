@@ -62,6 +62,15 @@ router.post('/login', rateLimit_1.loginLimiter, validation_1.loginValidation, as
         if (!validPassword) {
             return res.status(401).json({ success: false, error: 'Credenciales inválidas' });
         }
+        // Cierre de temporada: bloquea el login de no-admins vía flag en `config`,
+        // sin redeploy — togglear con UPDATE config SET value='true'/'false' WHERE key='app_closed'.
+        if (user.rol !== 'admin') {
+            const closedConfig = await connection_1.db.query("SELECT value FROM config WHERE key = 'app_closed'");
+            const isClosed = closedConfig.rows[0] && String(closedConfig.rows[0].value).replace(/"/g, '') === 'true';
+            if (isClosed) {
+                return res.status(403).json({ success: false, error: '🏆 El PRODE High Rolling ha finalizado. ¡Gracias por participar!' });
+            }
+        }
         const token = (0, utils_1.generateToken)({ userId: user.id, email: user.email, rol: user.rol });
         const refreshToken = (0, utils_1.generateRefreshToken)({ userId: user.id, email: user.email, rol: user.rol });
         await connection_1.db.query('INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES ($1, $2, NOW() + INTERVAL \'7 days\')', [user.id, refreshToken]);
