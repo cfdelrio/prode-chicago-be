@@ -60,8 +60,10 @@ router.put('/:key', auth_1.authMiddleware, auth_1.requireAdmin, async (req, res)
         updated_by = $3
       RETURNING *
     `, [key, JSON.stringify(value), req.user.userId]);
-        await connection_1.db.query(`INSERT INTO audit_log (user_id, action, entity_type, entity_id, old_value, new_value, ip_address, user_agent) 
-       VALUES ($1, 'config_update', 'config', $2, (SELECT value FROM config WHERE key = $2), $3, $4, $5)`, [req.user.userId, key, JSON.stringify(value), req.ip, req.headers['user-agent']]);
+        // entity_id es UUID y las config keys no lo son — se guarda la key dentro
+        // de new_value (JSONB, sin límite de tamaño) en vez de forzarla ahí.
+        await connection_1.db.query(`INSERT INTO audit_log (user_id, action, entity_type, old_value, new_value, ip_address, user_agent)
+       VALUES ($1, 'config_update', 'config', (SELECT value FROM config WHERE key = $2), $3, $4, $5)`, [req.user.userId, key, JSON.stringify({ key, value }), req.ip, req.headers['user-agent']]);
         res.json({ success: true, data: result.rows[0] });
     }
     catch (error) {
